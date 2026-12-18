@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grounded 2 Buggy Egg, Unlock and Saddle Finder</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #0f1115;
+    color: #e6e8eb;
+    padding: 16px;
+  }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  p.sub { color: #9aa1ab; margin: 0 0 16px; font-size: 0.9rem; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+    align-items: center;
+  }
+  select, input {
+    background: #1b1e25;
+    color: #e6e8eb;
+    border: 1px solid #333a45;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 0.9rem;
+  }
+  input[type="search"] { flex: 1; min-width: 160px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button {
+    background: #1b1e25;
+    color: #9aa1ab;
+    border: 1px solid #333a45;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .tabs button.active { color: #e6e8eb; border-color: #7fd99a; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #262b33; vertical-align: top; }
+  th { color: #9aa1ab; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  th.active { color: #e6e8eb; }
+  tr:hover td { background: #171a20; }
+  .num { color: #7fd99a; font-weight: 600; white-space: nowrap; }
+  .muted { color: #6b7280; }
+  .count { color: #9aa1ab; font-size: 0.85rem; margin-bottom: 8px; }
+  .hidden { display: none; }
+  footer { margin-top: 24px; color: #6b7280; font-size: 0.78rem; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>Grounded 2 Buggy Egg, Unlock and Saddle Finder</h1>
+<p class="sub">Every buggy's egg location, unlock steps, saddle recipe, and what it does, in one lookup.</p>
+
+<div class="tabs">
+  <button id="tabByBuggy" class="active">By buggy</button>
+  <button id="tabByIngredient">Which buggy needs this?</button>
+</div>
+
+<div id="viewByBuggy">
+  <div class="controls">
+    <input id="search" type="search" placeholder="Search name, egg, unlock, recipe, or what it does...">
+  </div>
+
+  <div class="count" id="count"></div>
+
+  <table id="dataTable">
+    <thead>
+      <tr>
+        <th data-key="num">#</th>
+        <th data-key="name">Name</th>
+        <th data-key="eggLocation">Egg Location</th>
+        <th data-key="howToUnlock">How to Unlock</th>
+        <th data-key="saddleRecipe">Saddle Recipe</th>
+        <th data-key="hatchTime">Hatch Time</th>
+        <th data-key="whatItDoes">What It Does</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+
+<div id="viewByIngredient" class="hidden">
+  <div class="controls">
+    <select id="ingredientFilter"><option value="">Pick a saddle ingredient...</option></select>
+  </div>
+  <div class="count" id="ingredientCount"></div>
+  <table id="ingredientTable">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Buggy</th>
+        <th>Saddle Recipe</th>
+      </tr>
+    </thead>
+    <tbody id="ingredientRows"></tbody>
+  </table>
+</div>
+
+<footer>
+  Source: <a href="https://bloxodes.com/wiki/grounded-2/buggies" style="color:#9aa1ab">bloxodes.com Grounded 2 wiki, Buggies</a>,
+  fetched 2026-12-18. Single source; verify in game. Unofficial fan tool, not affiliated with the developers.
+</footer>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  var rowsEl = document.getElementById("rows");
+  var countEl = document.getElementById("count");
+  var search = document.getElementById("search");
+  var sortKey = "num";
+  var sortDir = 1;
+
+  var tabByBuggy = document.getElementById("tabByBuggy");
+  var tabByIngredient = document.getElementById("tabByIngredient");
+  var viewByBuggy = document.getElementById("viewByBuggy");
+  var viewByIngredient = document.getElementById("viewByIngredient");
+  var ingredientFilter = document.getElementById("ingredientFilter");
+  var ingredientCount = document.getElementById("ingredientCount");
+  var ingredientRows = document.getElementById("ingredientRows");
+
+  function uniqueSorted(values) {
+    var seen = {};
+    var out = [];
+    values.forEach(function (v) {
+      if (v && !seen[v]) {
+        seen[v] = true;
+        out.push(v);
+      }
+    });
+    out.sort();
+    return out;
+  }
+
+  function populateSelect(el, values) {
+    values.forEach(function (v) {
+      var opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      el.appendChild(opt);
+    });
+  }
+
+  function escapeHtml(s) {
+    if (s == null) return "";
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  function parseIngredients(recipe) {
+    if (!recipe) return [];
+    var parts = recipe.trim().split(",").map(function (s) { return s.trim(); });
+    return parts.map(function (p) {
+      var m = p.match(/^\d+\s+(.+)$/);
+      return m ? m[1].trim() : p.trim();
+    }).filter(Boolean);
+  }
+
+  var allIngredients = uniqueSorted(BUGGIES_DATA.reduce(function (acc, d) {
+    return acc.concat(parseIngredients(d.saddleRecipe));
+  }, []));
+  populateSelect(ingredientFilter, allIngredients);
+
+  function filtered() {
+    var q = search.value.trim().toLowerCase();
+
+    return BUGGIES_DATA.filter(function (d) {
+      if (q) {
+        var hay = (
+          (d.name || "") + " " +
+          (d.eggLocation || "") + " " +
+          (d.howToUnlock || "") + " " +
+          (d.saddleRecipe || "") + " " +
+          (d.hatchTime || "") + " " +
+          (d.whatItDoes || "")
+        ).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  function sorted(list) {
+    var withIdx = list.map(function (d, i) { return [d, i]; });
+    withIdx.sort(function (a, b) {
+      var av = a[0][sortKey];
+      var bv = b[0][sortKey];
+      var aNull = av === null || av === undefined;
+      var bNull = bv === null || bv === undefined;
+      if (aNull && bNull) return a[1] - b[1];
+      if (aNull) return 1;
+      if (bNull) return -1;
+      if (typeof av === "number" && typeof bv === "number") {
+        if (av < bv) return -1 * sortDir;
+        if (av > bv) return 1 * sortDir;
+        return a[1] - b[1];
+      }
+      av = String(av).toLowerCase();
+      bv = String(bv).toLowerCase();
+      if (av < bv) return -1 * sortDir;
+      if (av > bv) return 1 * sortDir;
+      return a[1] - b[1];
+    });
+    return withIdx.map(function (p) { return p[0]; });
+  }
+
+  function render() {
+    var list = sorted(filtered());
+    countEl.textContent = list.length + " of " + BUGGIES_DATA.length + " buggies";
+    rowsEl.innerHTML = list.map(function (d) {
+      return (
+        "<tr>" +
+        "<td class=\"num\">" + escapeHtml(d.num) + "</td>" +
+        "<td>" + escapeHtml(d.name) + "</td>" +
+        "<td>" + escapeHtml(d.eggLocation || "-") + "</td>" +
+        "<td>" + escapeHtml(d.howToUnlock || "-") + "</td>" +
+        "<td>" + escapeHtml(d.saddleRecipe || "-") + "</td>" +
+        "<td>" + escapeHtml(d.hatchTime || "-") + "</td>" +
+        "<td>" + escapeHtml(d.whatItDoes || "-") + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+
+    document.querySelectorAll("#dataTable th[data-key]").forEach(function (th) {
+      th.classList.toggle("active", th.getAttribute("data-key") === sortKey);
+    });
+  }
+
+  document.querySelectorAll("#dataTable th[data-key]").forEach(function (th) {
+    th.addEventListener("click", function () {
+      var key = th.getAttribute("data-key");
+      if (sortKey === key) {
+        sortDir = -sortDir;
+      } else {
+        sortKey = key;
+        sortDir = 1;
+      }
+      render();
+    });
+  });
+
+  search.addEventListener("input", render);
+
+  function renderIngredientView() {
+    var ingredient = ingredientFilter.value;
+    var matches = ingredient
+      ? BUGGIES_DATA.filter(function (d) {
+          return parseIngredients(d.saddleRecipe).indexOf(ingredient) !== -1;
+        })
+      : [];
+    ingredientCount.textContent = ingredient
+      ? matches.length + " buggy(s) need " + ingredient
+      : "Pick a saddle ingredient to see which buggies need it.";
+    ingredientRows.innerHTML = matches.map(function (d) {
+      return (
+        "<tr>" +
+        "<td class=\"num\">" + escapeHtml(d.num) + "</td>" +
+        "<td>" + escapeHtml(d.name) + "</td>" +
+        "<td>" + escapeHtml(d.saddleRecipe || "-") + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+  }
+
+  ingredientFilter.addEventListener("change", renderIngredientView);
+
+  function showTab(which) {
+    if (which === "buggy") {
+      tabByBuggy.classList.add("active");
+      tabByIngredient.classList.remove("active");
+      viewByBuggy.classList.remove("hidden");
+      viewByIngredient.classList.add("hidden");
+    } else {
+      tabByBuggy.classList.remove("active");
+      tabByIngredient.classList.add("active");
+      viewByBuggy.classList.add("hidden");
+      viewByIngredient.classList.remove("hidden");
+    }
+  }
+
+  tabByBuggy.addEventListener("click", function () { showTab("buggy"); });
+  tabByIngredient.addEventListener("click", function () { showTab("ingredient"); });
+
+  render();
+  renderIngredientView();
+})();
+</script>
+</body>
+</html>
